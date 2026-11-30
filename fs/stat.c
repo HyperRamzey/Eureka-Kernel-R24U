@@ -250,7 +250,7 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 	if (IS_ERR(fname))
 		return PTR_ERR(fname);
 	ksu_handle_stat(&dfd, &fname, &flags);
-#else
+#elif defined(CONFIG_KSU)
 	ksu_handle_stat(&dfd, &filename, &flags);
 #endif
 

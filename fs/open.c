@@ -357,7 +357,13 @@ extern int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode,
  */
 int filename_lookup(int dfd, struct filename *name, unsigned flags,
 		    struct path *path, struct path *root);
-#else
+#elif defined(CONFIG_KSU)
+/*
+ * KernelSU without SuSFS keeps the legacy hook, which reads the name from the
+ * raw user pointer. CONFIG_KSU=n must call nothing: ksu_handle_faccessat()
+ * lives in kernelsu.o, gated on CONFIG_KSU (KernelSU/kernel/Kbuild:52), so an
+ * unguarded call is an undefined reference at vmlinux link time.
+ */
 extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode,
 			 int *flags);
 #endif
@@ -435,7 +441,7 @@ static int do_faccessat(int dfd, const char __user *filename, int mode,
 	if (IS_ERR(fname))
 		return PTR_ERR(fname);
 	ksu_handle_faccessat(&dfd, &fname, &mode, NULL);
-#else
+#elif defined(CONFIG_KSU)
 	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
 #endif
 
@@ -444,8 +450,13 @@ static int do_faccessat(int dfd, const char __user *filename, int mode,
 
 	if (!(flags & AT_EACCESS)) {
 		override_cred = prepare_creds();
-		if (!override_cred)
+		if (!override_cred) {
+#ifdef CONFIG_KSU_SUSFS
+			/* SuSFS is the only path with a getname()d fname. */
+			putname(fname);
+#endif
 			return -ENOMEM;
+		}
 
 		override_cred->fsuid = override_cred->uid;
 		override_cred->fsgid = override_cred->gid;

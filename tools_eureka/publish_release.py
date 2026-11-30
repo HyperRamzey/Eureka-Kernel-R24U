@@ -37,6 +37,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from typing import Any
 
 API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
@@ -93,6 +94,13 @@ def api_or_none(url, token, **kw):
         raise
 
 
+def require_json(value: Any, what: str) -> Any:
+    """Refuse a None GitHub response instead of subscripting it."""
+    if value is None:
+        raise SystemExit(f"  GitHub returned no JSON for {what}")
+    return value
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -110,7 +118,7 @@ def write_sidecar(path):
 
 
 def build_ak3(ak_dir, image, out_zip):
-    work = out_zip[:-4] + ".d"
+    work = os.path.splitext(out_zip)[0] + ".d"
     if os.path.isdir(work):
         shutil.rmtree(work)
     shutil.copytree(ak_dir, work)
@@ -164,6 +172,8 @@ def main():
     os.makedirs(stage, exist_ok=True)
 
     zip_name = args.zip_name or f"Eureka-Kernel-a30s-{ymd}.zip"
+    if not zip_name.lower().endswith(".zip"):
+        zip_name += ".zip"
     zip_path = os.path.join(stage, zip_name)
     if args.reuse_zip and os.path.isfile(zip_path):
         print(f"reusing {zip_name} (sha256 {sha256_file(zip_path)})")
@@ -197,20 +207,21 @@ def main():
     title = args.name or f"Eureka Kernel #{args.version} ({args.date})"
     rel = api_or_none(f"{API}/repos/{args.repo}/releases/tags/{args.tag}", token)
     if rel is None:
-        rel = api(f"{API}/repos/{args.repo}/releases", token, {
+        rel = require_json(api(f"{API}/repos/{args.repo}/releases", token, {
             "tag_name": args.tag,
             "target_commitish": "rom-crdroid16",
             "name": title,
             "body": body,
             "draft": args.draft,
             "prerelease": args.prerelease,
-        }, method="POST")
+        }, method="POST"), f"release create {args.tag}")
         print(f"\ncreated release {args.tag} (id {rel['id']})")
     else:
         print(f"\nreusing release {args.tag} (id {rel['id']})")
         if args.update_body and args.notes_file:
-            rel = api(f"{API}/repos/{args.repo}/releases/{rel['id']}", token,
-                      {"body": body, "name": title}, method="PATCH")
+            rel = require_json(api(f"{API}/repos/{args.repo}/releases/{rel['id']}", token,
+                                   {"body": body, "name": title}, method="PATCH"),
+                               f"release update {args.tag}")
             print("  release body updated")
 
     existing = {a["name"]: a for a in rel.get("assets", [])}
@@ -222,10 +233,13 @@ def main():
         if fname in existing:
             api(f"{API}/repos/{args.repo}/releases/assets/{existing[fname]['id']}",
                 token, method="DELETE")
-        ctype = "application/zip" if fname.endswith(".zip") else "application/octet-stream"
+        ctype = ("application/zip" if fname.lower().endswith(".zip")
+                 else "application/octet-stream")
         with open(path, "rb") as fh:
-            asset = api(f"{UPLOADS}/repos/{args.repo}/releases/{rel['id']}/assets?name={fname}",
-                        token, method="POST", stream=fh, content_type=ctype)
+            asset = require_json(
+                api(f"{UPLOADS}/repos/{args.repo}/releases/{rel['id']}/assets?name={fname}",
+                    token, method="POST", stream=fh, content_type=ctype),
+                f"asset upload {fname}")
         print(f"  {fname}: uploaded (state {asset.get('state')}, digest {asset.get('digest')})")
 
     print(f"\nhttps://github.com/{args.repo}/releases/tag/{args.tag}")
