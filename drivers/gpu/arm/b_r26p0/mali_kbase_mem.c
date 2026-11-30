@@ -1800,14 +1800,36 @@ static int kbase_do_syncset(struct kbase_context *kctx,
 		goto out_unlock;
 	}
 
+	if (map->region != reg) {
+		/*
+		 * The user address resolved to a mapping of a different region
+		 * in this context, while the bounds below are checked against
+		 * the region named by mem_handle. offset is relative to
+		 * map->region, so comparing it with reg->nr_pages is
+		 * meaningless and can leave page_off one past reg's page
+		 * array. A sync request must name the region it addresses.
+		 */
+		dev_warn_ratelimited(kctx->kbdev->dev,
+			"%s: CPU mapping region mismatch (VA 0x%016llX, user 0x%016lX)",
+			__func__, sset->mem_handle.basep.handle, start);
+		err = -EINVAL;
+		goto out_unlock;
+	}
+
 	page_off = offset >> PAGE_SHIFT;
 	offset &= ~PAGE_MASK;
 	page_count = (size + offset + (PAGE_SIZE - 1)) >> PAGE_SHIFT;
 	cpu_pa = kbase_get_cpu_phy_pages(reg);
 	gpu_pa = kbase_get_gpu_phy_pages(reg);
 
-	if (page_off > reg->nr_pages ||
-			page_off + page_count > reg->nr_pages) {
+	/*
+	 * Reject page_off == nr_pages as well: it is one past the last valid
+	 * array index, and the first-page sync below reads cpu_pa[page_off]
+	 * even when page_count is zero. The subtraction form is used for the
+	 * upper bound because page_off + page_count could overflow.
+	 */
+	if (page_off >= reg->nr_pages ||
+			page_count > reg->nr_pages - page_off) {
 		/* Sync overflows the region */
 		err = -EINVAL;
 		goto out_unlock;
