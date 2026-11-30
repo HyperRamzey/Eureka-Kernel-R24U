@@ -218,7 +218,6 @@ static inline void susfs_clear_current_proc_no_su(void) {
 		susfs_is_current_proc_umounted_app()
 #endif // #ifndef KSU_SUSFS_DEF_H
 
-/* prctl(0xDEADBEEF) dispatch entry points are declared in <linux/susfs.h>
- * (int-returning, v1 wire-ABI signatures). The old void __user ** prototype
- * block that used to live here was removed: it conflicted with the new
- * declarations once kernel/sys.c includes <linux/susfs.h>. */
+/* The SuSFS v2.3.0 wire entry points (void f(void __user **user_info)) are
+ * declared in <linux/susfs.h>. There is no prctl(0xDEADBEEF) ABI any more:
+ * ksud reaches these through SYS_reboot(0xDEADBEEF, 0xFAFAFAFA, cmd, ptr). */
