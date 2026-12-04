@@ -6,3 +6,6 @@ arch/arm64/configs/merge.config
 
 # build artefacts that a diagnostic commit once tracked
 /kernel/sched/.*.o.cmd
+
+# local backup clone of the KernelSU submodule (never tracked)
+/KernelSU.old/
