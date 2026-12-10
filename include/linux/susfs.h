@@ -60,20 +60,6 @@ struct st_susfs_sus_path_list {
 
 /* sus_mount */
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
-/* v2.3.0 removed CMD_SUSFS_ADD_SUS_MOUNT; the mount-hiding hook in
- * fs/proc_namespace.c still consults LH_SUS_MOUNT, so the list entry type is
- * retained. The list is no longer populated by any wire command. */
-struct st_susfs_sus_mount {
-	char					target_pathname[SUSFS_MAX_LEN_PATHNAME];
-	unsigned long				target_dev;
-};
-
-struct st_susfs_sus_mount_list {
-	struct list_head			list;
-	struct st_susfs_sus_mount		info;
-	char					target_pathname[SUSFS_MAX_LEN_PATHNAME];
-};
-
 struct st_susfs_hide_sus_mnts_for_non_su_procs {
 	bool					enabled;
 	int					err;
@@ -94,11 +80,6 @@ struct st_susfs_hide_sus_mnts_for_non_su_procs {
 #define KSTAT_SPOOF_CTIME_TV_NSEC (1 << 9)
 #define KSTAT_SPOOF_BLOCKS (1 << 10)
 #define KSTAT_SPOOF_BLKSIZE (1 << 11)
-#define KSTAT_SPOOF_ALL (KSTAT_SPOOF_INO | KSTAT_SPOOF_DEV | KSTAT_SPOOF_NLINK | \
-			 KSTAT_SPOOF_SIZE | KSTAT_SPOOF_ATIME_TV_SEC | KSTAT_SPOOF_ATIME_TV_NSEC | \
-			 KSTAT_SPOOF_MTIME_TV_SEC | KSTAT_SPOOF_MTIME_TV_NSEC | \
-			 KSTAT_SPOOF_CTIME_TV_SEC | KSTAT_SPOOF_CTIME_TV_NSEC | \
-			 KSTAT_SPOOF_BLOCKS | KSTAT_SPOOF_BLKSIZE)
 
 /* 376 bytes, err at 372. `bool is_statically` matches both the Rust
  * `bool` and the jack 4.4 v2.3.0 patch; wxx's 4.9 patch uses `int` there,
@@ -130,7 +111,6 @@ struct st_susfs_sus_kstat_hlist {
 	struct kstatfs				spoofed_kstatfs;
 	int					spoofed_mnt_id;
 	bool					is_fuse;
-	int					flags; /* kernel-internal copy of info.flags */
 	struct st_susfs_sus_kstat		info;
 };
 #endif
@@ -178,7 +158,6 @@ struct st_susfs_open_redirect_hlist {
 	int					spoofed_mnt_id;
 	struct kstatfs				spoofed_kstatfs;
 	struct st_susfs_open_redirect		info;
-	int					uid_scheme; /* kernel-internal copy */
 	bool					reversed_lookup_only;
 };
 #endif
@@ -229,7 +208,6 @@ void susfs_add_sus_path_loop(void __user **user_info);
 /* sus_mount */
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 void susfs_set_hide_sus_mnts_for_non_su_procs(void __user **user_info);
-int susfs_is_sus_mount(const struct path *mnt_path, const struct path *root);
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
 
 /* sus_kstat */
@@ -273,6 +251,6 @@ void susfs_show_version(void __user **user_info);
 void susfs_start_sdcard_monitor_fn(void);
 
 /* susfs_init */
-int susfs_init(void);
+void susfs_init(void);
 
 #endif

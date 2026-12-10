@@ -264,6 +264,17 @@ retry:
 		goto out;
 
 	error = vfs_getattr(&path, stat, request_mask, flags);
+#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+	/*
+	 * vfs_getattr_nosec() tags a sus_kstat inode's result_mask so the
+	 * spoofing helpers know which fields to override. Those bits are a
+	 * kernel-internal signal only: cp_statx() copies result_mask straight
+	 * into the userspace stx_mask, so leaving them set would advertise
+	 * 0x10000000/0x20000000 to the very process the spoof is hiding from.
+	 */
+	if (!error && (stat->result_mask & (STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT)))
+		stat->result_mask &= ~(STATX_SUS_KSTAT_FUSE | STATX_SUS_KSTAT);
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
 	path_put(&path);
 	if (retry_estale(error, lookup_flags)) {
 		lookup_flags |= LOOKUP_REVAL;

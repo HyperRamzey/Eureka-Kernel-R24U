@@ -49,7 +49,7 @@ extern bool susfs_is_inode_sus_path(struct inode *inode);
 extern const struct qstr susfs_fake_qstr_name;
 #endif
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-extern struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode);
+extern struct filename *susfs_get_redirected_path(struct inode *inode);
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 
 /* [Feb-1997 T. Schoebel-Theuer]
@@ -3548,10 +3548,6 @@ out2:
 	return file;
 }
 
-#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-extern struct filename* susfs_get_redirected_path(unsigned long ino);
-#endif
-
 struct file *do_filp_open(int dfd, struct filename *pathname,
 		const struct open_flags *op)
 {
@@ -3569,14 +3565,14 @@ struct file *do_filp_open(int dfd, struct filename *pathname,
 	if (unlikely(filp == ERR_PTR(-ESTALE)))
 		filp = path_openat(&nd, op, flags | LOOKUP_REVAL);
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-	/* Official susfs 4.9 pattern: after the normal open completes, if the
-	 * RESULT file's inode is flagged for redirect, close it and re-run a
-	 * FRESH open on the redirected pathname. The uid gate is handled by
-	 * susfs_get_redirected_path (it consults the hlist uid_scheme) and the
-	 * INODE_STATE bit is only set for flagged inodes, so unflagged opens
-	 * (the overwhelming majority) take the fast path: two bit tests. */
-	if (!IS_ERR(filp) && unlikely(filp->f_inode->i_state & AS_FLAGS_OPEN_REDIRECT)) {
-		fake_pathname = susfs_get_redirected_path(filp->f_inode->i_ino);
+	/* After the normal open completes, if the RESULT file's inode is
+	 * flagged for redirect, close it and re-run a FRESH open on the
+	 * redirected pathname. susfs_get_redirected_path() applies the hlist
+	 * uid_scheme gate; the inode state bit is set only on flagged inodes,
+	 * so unflagged opens (the overwhelming majority) take the fast path. */
+	if (!IS_ERR(filp) &&
+	    SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(filp->f_inode)) {
+		fake_pathname = susfs_get_redirected_path(filp->f_inode);
 		if (!IS_ERR(fake_pathname)) {
 			restore_nameidata();
 			filp_close(filp, NULL);

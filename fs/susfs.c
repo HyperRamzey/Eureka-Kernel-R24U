@@ -271,61 +271,6 @@ int susfs_get_data_path(struct path *path) {
 //   otherwise user needs to turn it on in post-fs-data stage and turn it off in boot-completed stage
 DEFINE_STATIC_KEY_FALSE(susfs_is_hide_sus_mnts_for_non_su_procs_enabled);
 
-static LIST_HEAD(LH_SUS_MOUNT);
-
-/* CMD_SUSFS_ADD_SUS_MOUNT is deprecated in v2.3.0 (ksud does not implement
- * it and kernel/supercall/dispatch.c has no case for it). The LH_SUS_MOUNT
- * list is kept because fs/proc_namespace.c still consults it through
- * susfs_is_sus_mount(); with no writer the list stays empty and the hook
- * returns 0, which is the upstream v2.3.0 behaviour. */
-
-/* Consulted by the susfs_show_* hooks in fs/proc_namespace.c to decide
- * whether a candidate mount line should be hidden (official susfs_sus_mount
- * semantics: chroot-relative __d_path of the mounts root, exact strcmp
- * against LH_SUS_MOUNT entries). Returns 1 to hide. */
-int susfs_is_sus_mount(const struct path *mnt_path, const struct path *root) {
-	struct st_susfs_sus_mount_list *cursor = NULL;
-	char *path_buf = NULL;
-	char *ptr = NULL;
-	char *end = NULL;
-	int res = 0;
-	int status = 0;
-
-	if (list_empty(&LH_SUS_MOUNT))
-		return 0;
-
-	path_buf = kmalloc(PAGE_SIZE, GFP_KERNEL);
-	if (!path_buf) {
-		SUSFS_LOGE("no enough memory\n");
-		return 0;
-	}
-	ptr = __d_path((struct path *)mnt_path, (struct path *)root, path_buf, PAGE_SIZE);
-	if (IS_ERR(ptr)) {
-		SUSFS_LOGE("__d_path() failed\n");
-		goto out_free_path;
-	}
-	end = mangle_path(path_buf, ptr, " \t\n\\");
-	if (!end)
-		goto out_free_path;
-	res = end - path_buf;
-	path_buf[(size_t)res] = '\0';
-
-	rcu_read_lock();
-	list_for_each_entry_rcu(cursor, &LH_SUS_MOUNT, list) {
-		if (unlikely(!strcmp(path_buf, cursor->info.target_pathname))) {
-			SUSFS_LOGI("hide target_pathname '%s' from mounts\n",
-					cursor->info.target_pathname);
-			status = 1;
-			break;
-		}
-	}
-	rcu_read_unlock();
-
-out_free_path:
-	kfree(path_buf);
-	return status;
-}
-
 /* v2.3.0 wire ABI: { bool enabled @0; int err @4 } (8B). */
 void susfs_set_hide_sus_mnts_for_non_su_procs(void __user **user_info) {
 	struct st_susfs_hide_sus_mnts_for_non_su_procs info = {0};
@@ -477,7 +422,6 @@ void susfs_add_sus_kstat(void __user **user_info) {
 
 	new_entry->target_ino = info.target_ino;
 	memcpy(&new_entry->info, &info, sizeof(info));
-	new_entry->flags = info.flags;
 
 	// statically or not, check for duplicated entry, and remove it first if so
 	mutex_lock(&susfs_mutex_lock_sus_kstat);
@@ -491,7 +435,7 @@ void susfs_add_sus_kstat(void __user **user_info) {
 			}
 			SUSFS_LOGI("updated pathname: '%s', is_fuse: %d, target_ino: %lu, flags: 0x%x\n",
 					new_entry->info.target_pathname, new_entry->is_fuse,
-					new_entry->info.target_ino, new_entry->flags);
+					new_entry->info.target_ino, new_entry->info.flags);
 			hash_del_rcu(&tmp_entry->node);
 			hash_add_rcu(SUS_KSTAT_HLIST, &new_entry->node, info.target_ino);
 			mutex_unlock(&susfs_mutex_lock_sus_kstat);
@@ -512,7 +456,7 @@ void susfs_add_sus_kstat(void __user **user_info) {
 
 	SUSFS_LOGI("added pathname: '%s', is_fuse: %d, target_ino: %lu, flags: 0x%x\n",
 			new_entry->info.target_pathname, new_entry->is_fuse,
-			new_entry->info.target_ino, new_entry->flags);
+			new_entry->info.target_ino, new_entry->info.flags);
 	hash_add_rcu(SUS_KSTAT_HLIST, &new_entry->node, info.target_ino);
 	mutex_unlock(&susfs_mutex_lock_sus_kstat);
 	info.err = 0;
@@ -553,7 +497,6 @@ void susfs_update_sus_kstat(void __user **user_info) {
 			new_entry->target_ino = info.target_ino;
 			new_entry->target_dev = tmp_entry->target_dev;
 			new_entry->is_fuse = tmp_entry->is_fuse;
-			new_entry->flags = tmp_entry->flags;
 			info.err = susfs_mark_inode_sus_kstat(new_entry->info.target_pathname, new_entry, true);
 			if (info.err) {
 				mutex_unlock(&susfs_mutex_lock_sus_kstat);
@@ -638,29 +581,29 @@ out_spoof_kstat:
 		{
 			SUSFS_LOGI("spoofing kstat for vfs_getattr_nosec, target_ino: %lu, target_dev: %u\n",
 					target_ino, target_dev);
-			if (entry->flags & KSTAT_SPOOF_INO)
+			if (entry->info.flags & KSTAT_SPOOF_INO)
 				stat->ino = entry->info.spoofed_ino;
-			if (entry->flags & KSTAT_SPOOF_DEV)
+			if (entry->info.flags & KSTAT_SPOOF_DEV)
 				stat->dev = entry->info.spoofed_dev;
-			if (entry->flags & KSTAT_SPOOF_NLINK)
+			if (entry->info.flags & KSTAT_SPOOF_NLINK)
 				stat->nlink = entry->info.spoofed_nlink;
-			if (entry->flags & KSTAT_SPOOF_SIZE)
+			if (entry->info.flags & KSTAT_SPOOF_SIZE)
 				stat->size = entry->info.spoofed_size;
-			if (entry->flags & KSTAT_SPOOF_ATIME_TV_SEC)
+			if (entry->info.flags & KSTAT_SPOOF_ATIME_TV_SEC)
 				stat->atime.tv_sec = entry->info.spoofed_atime_tv_sec;
-			if (entry->flags & KSTAT_SPOOF_ATIME_TV_NSEC)
+			if (entry->info.flags & KSTAT_SPOOF_ATIME_TV_NSEC)
 				stat->atime.tv_nsec = entry->info.spoofed_atime_tv_nsec;
-			if (entry->flags & KSTAT_SPOOF_MTIME_TV_SEC)
+			if (entry->info.flags & KSTAT_SPOOF_MTIME_TV_SEC)
 				stat->mtime.tv_sec = entry->info.spoofed_mtime_tv_sec;
-			if (entry->flags & KSTAT_SPOOF_MTIME_TV_NSEC)
+			if (entry->info.flags & KSTAT_SPOOF_MTIME_TV_NSEC)
 				stat->mtime.tv_nsec = entry->info.spoofed_mtime_tv_nsec;
-			if (entry->flags & KSTAT_SPOOF_CTIME_TV_SEC)
+			if (entry->info.flags & KSTAT_SPOOF_CTIME_TV_SEC)
 				stat->ctime.tv_sec = entry->info.spoofed_ctime_tv_sec;
-			if (entry->flags & KSTAT_SPOOF_CTIME_TV_NSEC)
+			if (entry->info.flags & KSTAT_SPOOF_CTIME_TV_NSEC)
 				stat->ctime.tv_nsec = entry->info.spoofed_ctime_tv_nsec;
-			if (entry->flags & KSTAT_SPOOF_BLKSIZE)
+			if (entry->info.flags & KSTAT_SPOOF_BLKSIZE)
 				stat->blksize = entry->info.spoofed_blksize;
-			if (entry->flags & KSTAT_SPOOF_BLOCKS)
+			if (entry->info.flags & KSTAT_SPOOF_BLOCKS)
 				stat->blocks = entry->info.spoofed_blocks;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
 			stat->mnt_id = entry->spoofed_mnt_id;
@@ -917,12 +860,22 @@ out_copy_to_user:
 }
 
 void susfs_spoof_cmdline_or_bootconfig(struct seq_file *m) {
+	char *buf;
 	unsigned seq;
 
+	/* Snapshot under the seqlock and emit outside it: seq_puts() appends at
+	 * m->count, so calling it inside a read_seqbegin/read_seqretry loop
+	 * duplicates the buffer on every retry and can expose a torn string
+	 * while susfs_set_cmdline_or_bootconfig() rewrites it. */
+	buf = (char *)kzalloc(SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE, GFP_KERNEL);
+	if (!buf)
+		return;
 	do {
 		seq = read_seqbegin(&susfs_fake_cmdline_or_bootconfig_seqlock);
-		seq_puts(m, fake_cmdline_or_bootconfig);
+		strscpy(buf, fake_cmdline_or_bootconfig, SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE);
 	} while (read_seqretry(&susfs_fake_cmdline_or_bootconfig_seqlock, seq));
+	seq_puts(m, buf);
+	kfree(buf);
 }
 #endif
 
@@ -1013,7 +966,6 @@ void susfs_add_open_redirect(void __user **user_info) {
 	new_entry_target->target_dev = target_inode->i_sb->s_dev;
 	new_entry_target->redirected_ino = redirected_inode->i_ino;
 	new_entry_target->redirected_dev = redirected_inode->i_sb->s_dev;
-	new_entry_target->uid_scheme = uid_scheme;
 	new_entry_target->reversed_lookup_only = false;
 	new_entry_target->spoofed_mnt_id = real_mount(target_path.mnt)->mnt_id;
 	(void)vfs_statfs(&target_path, &new_entry_target->spoofed_kstatfs);
@@ -1023,7 +975,6 @@ void susfs_add_open_redirect(void __user **user_info) {
 	new_entry_redirected->target_dev = redirected_inode->i_sb->s_dev;
 	new_entry_redirected->redirected_ino = target_inode->i_ino;
 	new_entry_redirected->redirected_dev = target_inode->i_sb->s_dev;
-	new_entry_redirected->uid_scheme = uid_scheme;
 	new_entry_redirected->reversed_lookup_only = true;
 	new_entry_redirected->spoofed_mnt_id = new_entry_target->spoofed_mnt_id;
 	memcpy(&new_entry_redirected->spoofed_kstatfs, &new_entry_target->spoofed_kstatfs, sizeof(struct kstatfs));
@@ -1092,16 +1043,21 @@ out_copy_to_user:
 	SUSFS_LOGI("CMD_SUSFS_ADD_OPEN_REDIRECT -> ret: %d\n", info.err);
 }
 
-struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode) {
+/* Helper for do_filp_open: look up the redirected pathname for a flagged
+ * inode, applying the uid_scheme gate. Returns ERR_PTR(-ENOENT) when this
+ * reader should NOT be redirected (root/ksu domain under scheme 2, etc), so
+ * do_filp_open keeps the original filp. The target_dev comparison keeps an
+ * inode-number collision on another filesystem from matching the entry. */
+struct filename* susfs_get_redirected_path(struct inode *inode) {
 	struct st_susfs_open_redirect_hlist *entry = NULL;
-	struct filename *new_filename = NULL;
+	struct filename *new_filename = ERR_PTR(-ENOENT);
 	int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
 
 	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, inode->i_ino) {
 		if (!entry->reversed_lookup_only &&
 			entry->target_dev == inode->i_sb->s_dev)
 		{
-			switch(entry->uid_scheme) {
+			switch(entry->info.uid_scheme) {
 				case UID_NON_APP_PROC:
 					if (current_uid().val % 100000 < 10000)
 						break;
@@ -1126,54 +1082,7 @@ struct filename *susfs_open_redirect_spoof_do_sys_openat(struct inode *inode) {
 					goto out_srcu_read_unlock;
 			}
 			SUSFS_LOGI("redirect path '%s' to '%s', uid_scheme: %d\n",
-					entry->info.target_pathname, entry->info.redirected_pathname, entry->uid_scheme);
-			new_filename = getname_kernel(entry->info.redirected_pathname);
-			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-			return new_filename;
-		}
-	}
-out_srcu_read_unlock:
-	srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
-	return new_filename;
-}
-
-/* Official 4.9-style helper for do_filp_open: look up the redirected
- * pathname for a flagged inode, applying the uid_scheme gate. Returns
- * ERR_PTR(-ENOENT) when this reader should NOT be redirected (root/ksu
- * domain under scheme 2, etc), so do_filp_open keeps the original filp. */
-struct filename* susfs_get_redirected_path(unsigned long ino) {
-	struct st_susfs_open_redirect_hlist *entry = NULL;
-	struct filename *new_filename = ERR_PTR(-ENOENT);
-	int srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);
-
-	hash_for_each_possible_rcu(OPEN_REDIRECT_HLIST, entry, node, ino) {
-		if (!entry->reversed_lookup_only) {
-			switch(entry->uid_scheme) {
-				case UID_NON_APP_PROC:
-					if (current_uid().val % 100000 < 10000)
-						break;
-					goto out_srcu_read_unlock;
-				case UID_ROOT_PROC_EXCEPT_SU_PROC:
-					if (current_uid().val == 0 && !susfs_is_current_ksu_domain())
-						break;
-					goto out_srcu_read_unlock;
-				case UID_NON_SU_PROC:
-					if (!susfs_is_current_ksu_domain())
-						break;
-					goto out_srcu_read_unlock;
-				case UID_UMOUNTED_APP_PROC:
-					if (susfs_is_current_proc_umounted_app())
-						break;
-					goto out_srcu_read_unlock;
-				case UID_UMOUNTED_PROC:
-					if (susfs_is_current_proc_umounted())
-						break;
-					goto out_srcu_read_unlock;
-				default:
-					goto out_srcu_read_unlock;
-			}
-			SUSFS_LOGI("redirect path '%s' to '%s', uid_scheme: %d\n",
-					entry->info.target_pathname, entry->info.redirected_pathname, entry->uid_scheme);
+					entry->info.target_pathname, entry->info.redirected_pathname, entry->info.uid_scheme);
 			new_filename = getname_kernel(entry->info.redirected_pathname);
 			srcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);
 			return new_filename;
@@ -1379,8 +1288,6 @@ static int susfs_build_enabled_features_string(char *buf, size_t bufsize) {
 #ifdef CONFIG_KSU_SUSFS_SUS_MAP
 	APPEND_FEATURE("CONFIG_KSU_SUSFS_SUS_MAP\n");
 #endif
-	/* KernelSU does magic mounting of modules natively */
-	APPEND_FEATURE("CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT\n");
 
 #undef APPEND_FEATURE
 	return 0;
@@ -1659,17 +1566,14 @@ static void susfs_run_extra_works(struct work_struct *work) {
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 }
 
-/* susfs_init — no caller exists in this backport tree (the official
- * KernelSU patch calls it from ksu core init; this fork never did), so the
- * work struct must be initialized here. late_initcall runs long before any
- * userspace prctl can schedule susfs_extra_works via the setuid hook. */
-int susfs_init(void) {
+/* Called from ksu_hook_init() (KernelSU/kernel/core/init.c, CONFIG_KSU_SUSFS
+ * branch), which runs from kernelsu_init() as a module_init — long before any
+ * userspace process can schedule susfs_extra_works through the setuid hook. */
+void susfs_init(void) {
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
-	return 0;
 }
-late_initcall(susfs_init);
 
 /* No module exit is needed becuase it should never be a loadable kernel module */
 //void __init susfs_exit(void)
