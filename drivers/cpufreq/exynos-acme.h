@@ -42,6 +42,13 @@ struct exynos_cpufreq_domain {
 	struct cpufreq_frequency_table	*freq_table;
 
 	unsigned int			max_freq;
+	/*
+	 * Safe/default limit from DT max-freq. The domain boots and starts
+	 * with this as its policy maximum; levels above it, up to max_freq,
+	 * are only used once userspace raises scaling_max_freq.
+	 * Backported from Shaheddan/android_kernel_samsung_exynos7885@414399d9.
+	 */
+	unsigned int			stock_max_freq;
 	unsigned int			min_freq;
 	unsigned int			boot_freq;
 	unsigned int			resume_freq;

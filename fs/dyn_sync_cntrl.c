@@ -96,10 +96,17 @@ static ssize_t dyn_fsync_suspend_show(struct kobject *kobj,
 static int dyn_fsync_panic_event(struct notifier_block *this,
 		unsigned long event, void *ptr)
 {
-	// kernel panic, force flush now
+	/*
+	 * panic_notifier_list is an atomic notifier chain invoked after
+	 * smp_send_stop() with local IRQs disabled and all other CPUs halted.
+	 * Calling sync_filesystems() here sleeps in wb_wait_for_completion() ->
+	 * schedule() -> sugov_update_shared() -> smp_cross_call() ->
+	 * gic_raise_softirq(), causing a recursive Oops and permanent hang
+	 * instead of a clean panic_timeout reboot. Only clear the flags.
+	 */
 	suspend_active = false;
-	dyn_fsync_force_flush();
-	pr_warn("dynamic fsync: panic - force flush!\n");
+	dyn_fsync_active = false;
+	pr_warn("dynamic fsync: panic - disabled without blocking flush\n");
 
 	return NOTIFY_DONE;
 }

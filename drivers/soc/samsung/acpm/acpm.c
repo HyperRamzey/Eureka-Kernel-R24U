@@ -90,34 +90,55 @@ static int firmware_update(struct device *dev, void *fw_base, const char *fw_nam
 	return 0;
 }
 
+/*
+ * I/O-safe SRAM plugin descriptor reading backported from
+ * Shaheddan/android_kernel_samsung_exynos7885@f2fe7500 (Soo Hwan Na).
+ */
 static int plugins_init(void)
 {
-	struct plugin *plugins;
+	void __iomem *plugins;
 	int i, len, ret = 0;
 	unsigned int plugin_id;
-	char name[50];
-	const char *fw_name = NULL;
-	void __iomem *fw_base_addr = 0, *dvfs_base_addr = 0;
+	void __iomem *dvfs_base_addr = NULL;
 	struct device_node *node, *child;
 	const __be32 *prop;
 	unsigned int offset;
 
-	plugins = (struct plugin *)(acpm_srambase + acpm_initdata->plugins);
+	plugins = acpm_srambase + acpm_initdata->plugins;
 
 	for (i = 0; i < acpm_initdata->num_plugins; i++) {
-		if ((plugins[i].is_attached == 0 && plugins[i].stay_attached == 1) ||
-			(plugins[i].is_attached == 1 && plugins[i].stay_attached == 0)) {
+		struct plugin p;
+		char name[50];
+		const char *fw_name = NULL;
+		void __iomem *fw_base_addr = NULL;
 
-			if (plugins[i].is_attached == 0 && plugins[i].stay_attached == 1) {
-				fw_name = (const char *)(acpm_srambase + plugins[i].fw_name);
-				if (!plugins[i].fw_name) {
-					dev_err(exynos_acpm->dev, "fw_name missing on plugins %d.\n", plugins[i].id);
+		/* Do not let the compiler issue unaligned loads from SRAM. */
+		memcpy_fromio(&p, plugins + i * sizeof(p), sizeof(p));
+		if (p.fw_name && p.stay_attached) {
+			void __iomem *src = acpm_srambase + p.fw_name;
+			unsigned int j;
+
+			for (j = 0; j < sizeof(name) - 1; j++) {
+				name[j] = readb(src + j);
+				if (!name[j])
+					break;
+			}
+			name[j] = '\0';
+			fw_name = name;
+		}
+
+		if ((p.is_attached == 0 && p.stay_attached == 1) ||
+			(p.is_attached == 1 && p.stay_attached == 0)) {
+
+			if (p.is_attached == 0 && p.stay_attached == 1) {
+				if (!p.fw_name) {
+					dev_err(exynos_acpm->dev, "fw_name missing on plugins %d.\n", p.id);
 					return -ENOENT;
 				}
 
-				fw_base_addr = acpm_srambase + (plugins[i].base_addr & ~0x1);
-				if (!plugins[i].base_addr) {
-					dev_err(exynos_acpm->dev, "base_addr missing on plugins %d.\n", plugins[i].id);
+				fw_base_addr = acpm_srambase + (p.base_addr & ~0x1);
+				if (!p.base_addr) {
+					dev_err(exynos_acpm->dev, "base_addr missing on plugins %d.\n", p.id);
 					return -ENOENT;
 				}
 
@@ -138,30 +159,26 @@ static int plugins_init(void)
 					}
 				}
 
-				strncpy(name, fw_name, 50);
-				name[49]= 0;
-
-				ret = firmware_update(exynos_acpm->dev, fw_base_addr, name);
+				ret = firmware_update(exynos_acpm->dev, fw_base_addr, fw_name);
 				if (ret) {
-					dev_err(exynos_acpm->dev, "firmware_update failed for %s\n", name);
+					dev_err(exynos_acpm->dev, "firmware_update failed for %s\n", fw_name);
 					continue;
 				}
 			}
 
-			ret = handle_dynamic_plugin(exynos_acpm->dev->of_node, plugins[i].id, plugins[i].stay_attached);
+			ret = handle_dynamic_plugin(exynos_acpm->dev->of_node, p.id, p.stay_attached);
 			if (ret < 0)
 				dev_err(exynos_acpm->dev, "plugin attach/detach:%u fail! plugin_id:%d, ret:%d",
-						plugins[i].stay_attached, plugins[i].id, ret);
+						p.stay_attached, p.id, ret);
 #ifdef CONFIG_ACPM_DVFS
-			if (fw_name && strstr(fw_name, "dvfs"))
-				fvmap_init(fw_base_addr + plugins[i].size);
+			if (fw_base_addr && fw_name && strstr(fw_name, "dvfs"))
+				fvmap_init(fw_base_addr + p.size);
 #endif
 
-		} else if (plugins[i].is_attached == 1 && plugins[i].stay_attached == 1) {
-			fw_name = (const char *)(acpm_srambase + plugins[i].fw_name);
-			if (plugins[i].fw_name && fw_name &&
+		} else if (p.is_attached == 1 && p.stay_attached == 1) {
+			if (p.fw_name && fw_name &&
 					(strstr(fw_name, "DVFS") || strstr(fw_name, "dvfs")))
-				dvfs_base_addr = acpm_srambase + (plugins[i].base_addr & ~0x1);
+				dvfs_base_addr = acpm_srambase + (p.base_addr & ~0x1);
 		}
 	}
 

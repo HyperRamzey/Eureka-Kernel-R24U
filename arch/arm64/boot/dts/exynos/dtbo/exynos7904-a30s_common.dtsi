@@ -818,7 +818,9 @@
 				};
 				cpufreq_domain1: domain@1 {
 					min-freq = <208000>;
-					max-freq = <2288000>;
+					/* Safe boot/default ceiling (1131 mV, proven through full Geekbench 6);
+					 * eureka_max-freq (<2288000>) stays in OPP table for userspace opt-in. */
+					max-freq = <2080000>;
 					policy-max = <2288000>;
 					
 					pm_qos-booting = <2080000>;
