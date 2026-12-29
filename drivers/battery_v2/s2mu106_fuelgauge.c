@@ -248,6 +248,7 @@ static int calc_ttf(struct s2mu106_fuelgauge_data *fuelgauge,
 
 static void s2mu106_fg_test_read(struct i2c_client *client)
 {
+#ifdef DEBUG
 	static int reg_list[] = {
 		0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0E, 0x0F,
 		0x10, 0x11, 0x14, 0x1A, 0x1B, 0x1E, 0x1F, 0x24, 0x25, 0x26,
@@ -267,6 +268,9 @@ static void s2mu106_fg_test_read(struct i2c_client *client)
 
 	/* print buffer */
 	pr_info("[FG]%s: %s\n", __func__, str);
+#else
+	(void)client;
+#endif
 }
 
 int check_current_level(struct s2mu106_fuelgauge_data *fuelgauge)

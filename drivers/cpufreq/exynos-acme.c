@@ -186,6 +186,7 @@ static unsigned int apply_pm_qos(struct exynos_cpufreq_domain *domain,
 
 	freq = max((unsigned int)qos_min, target_freq);
 	freq = min((unsigned int)qos_max, freq);
+	freq = clamp(freq, policy->min, policy->max);
 
 	return freq;
 }
@@ -386,9 +387,16 @@ static int exynos_cpufreq_target(struct cpufreq_policy *policy,
 	pm_qos_min = pm_qos_request(domain->pm_qos_min_class);
 	pm_qos_max = pm_qos_request(domain->pm_qos_max_class);
 
+	/*
+	 * policy->max can be lower than max_qos_req (e.g. stock_max_freq boot
+	 * cap): clamp dm_min against dm_max so DM never receives min > max.
+	 */
+	policy_max = min(policy_max, pm_qos_max);
+	policy_min = min(max(policy_min, pm_qos_min), policy_max);
+
 	freq = (unsigned long)target_freq;
-	return policy_update_with_DM_CALL(domain->dm_type, max(policy_min, pm_qos_min),
-				min(policy_max, pm_qos_max), &freq);
+	return policy_update_with_DM_CALL(domain->dm_type, policy_min,
+				policy_max, &freq);
 }
 
 static unsigned int exynos_cpufreq_get(unsigned int cpu)
@@ -742,22 +750,6 @@ unsigned int exynos_cpufreq_get_max_freq(struct cpumask *mask)
 	return domain->max_freq;
 }
 EXPORT_SYMBOL(exynos_cpufreq_get_max_freq);
-
-void exynos_cpufreq_reset_boot_qos(void)
-{
-	struct exynos_cpufreq_domain *domain;
-
-	list_for_each_entry(domain, &domains, list) {
-		if (!domain->boot_qos)
-			continue;
-
-		pm_qos_update_request_timeout(&domain->min_qos_req,
-				domain->boot_qos, 40 * USEC_PER_SEC);
-		pm_qos_update_request_timeout(&domain->max_qos_req,
-				domain->boot_qos, 40 * USEC_PER_SEC);
-	}
-}
-EXPORT_SYMBOL(exynos_cpufreq_reset_boot_qos);
 
 #ifdef CONFIG_SEC_BOOTSTAT
 void sec_bootstat_get_cpuinfo(int *freq, int *online)

@@ -142,6 +142,7 @@ config DEFAULT_IOSCHED
 	default "deadline" if DEFAULT_DEADLINE
 	default "cfq" if DEFAULT_CFQ
 	default "maple" if DEFAULT_MAPLE
+	default "bfq" if DEFAULT_BFQ
 	default "anxiety" if DEFAULT_ANXIETY
 	default "sio" if DEFAULT_SIO
 	default "fiops" if DEFAULT_FIOPS

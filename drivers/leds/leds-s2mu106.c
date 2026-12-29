@@ -56,6 +56,7 @@ static int s2mu106_fled_flash_curr_max[] = {
 
 static void s2mu106_fled_test_read(struct s2mu106_fled_data *fled)
 {
+#ifdef DEBUG
     u8 data;
     char str[1016] = {0,};
     int i;
@@ -93,7 +94,9 @@ static void s2mu106_fled_test_read(struct s2mu106_fled_data *fled)
 
 	s2mu106_read_reg(i2c, 0x67, &data);
 	pr_err("%s: %s0x67:0x%02x\n", __func__, str, data);
-
+#else
+	(void)fled;
+#endif
 }
 
 static int s2mu106_fled_get_flash_curr(struct s2mu106_fled_data *fled, int chan)
@@ -350,7 +353,8 @@ static int s2mu106_fled_set_mode(struct s2mu106_fled_data *fled,
 			bit = 0;
 			break;
 		case S2MU106_FLED_MODE_FLASH:
-			mask = S2MU106_CHX_FLASH_FLED_EN;
+			mask = S2MU106_CHX_FLASH_FLED_EN |
+					S2MU106_CHX_TORCH_FLED_EN;
 			if (fled->control_mode == CONTROL_I2C)
 				bit = S2MU106_FLED_EN << 3;
 			else
@@ -358,7 +362,8 @@ static int s2mu106_fled_set_mode(struct s2mu106_fled_data *fled,
 			break;
 		case S2MU106_FLED_MODE_TORCH:
 			s2mu106_fled_operating_mode(fled, SYS_MODE);
-			mask = S2MU106_CHX_TORCH_FLED_EN;
+			mask = S2MU106_CHX_FLASH_FLED_EN |
+					S2MU106_CHX_TORCH_FLED_EN;
 			if (fled->control_mode == CONTROL_I2C)
 				bit = S2MU106_FLED_EN;
 			else
@@ -384,23 +389,21 @@ static int s2mu106_fled_set_mode(struct s2mu106_fled_data *fled,
 			break;
 	}
 
-	/* Need to set EN_FLED_PRE bit before mode change */
-	if (mode != S2MU106_FLED_MODE_OFF)
+	/* Need to set EN_FLED_PRE bit before mode change when enabling */
+	if (mode != S2MU106_FLED_MODE_OFF) {
 		s2mu106_update_reg(fled->i2c, S2MU106_FLED_CTRL0,
 			S2MU106_EN_FLED_PRE, S2MU106_EN_FLED_PRE);
-	else {
+		s2mu106_update_reg(fled->i2c, dest, bit, mask);
+	} else {
+		s2mu106_update_reg(fled->i2c, dest, bit, mask);
 		/* If no LED is on, clear EN_FLED_PRE */
 		s2mu106_read_reg(fled->i2c, S2MU106_FLED_STATUS1, &status);
 		if (!(status & S2MU106_FLED_ON_CHECK))
 			s2mu106_update_reg(fled->i2c, S2MU106_FLED_CTRL0,
 					0, S2MU106_EN_FLED_PRE);
+		s2mu106_fled_operating_mode(fled, AUTO_MODE);
 	}
 
-	s2mu106_update_reg(fled->i2c, dest, bit, mask);
-
-	if (mode == S2MU106_FLED_MODE_OFF)
-		s2mu106_fled_operating_mode(fled, AUTO_MODE);
-		
 	return 0;
 }
 
@@ -410,33 +413,35 @@ int s2mu106_led_mode_ctrl(int state)
 	union power_supply_propval value;
 	int gpio_torch = fled->torch_gpio;
 	int gpio_flash = fled->flash_gpio;
+	int req_torch, req_flash;
 
 	pr_info("%s : state = %d\n", __func__, state);
 
-	gpio_request(gpio_torch, "s2mu106_gpio_torch");
-	gpio_request(gpio_flash, "s2mu106_gpio_flash");
+	req_torch = gpio_request(gpio_torch, "s2mu106_gpio_torch");
+	req_flash = gpio_request(gpio_flash, "s2mu106_gpio_flash");
 
 	switch(state) {
 		case S2MU106_FLED_MODE_OFF:
 			gpio_direction_output(gpio_torch, 0);
 			gpio_direction_output(gpio_flash, 0);
-			if(s2mu106_fled_get_torch_curr(fled, 1) != fled->preflash_current/10)
+			s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_OFF);
+			if (s2mu106_fled_get_torch_curr(fled, 1) != fled->preflash_current)
 				s2mu106_fled_set_torch_curr(fled, 1, fled->preflash_current);
 
 			if (fled->is_en_flash) {
 				if (!fled->psy_chg)
 					fled->psy_chg = power_supply_get_by_name("s2mu106-charger");
 				fled->is_en_flash = (value.intval = false);
-				power_supply_set_property(fled->psy_chg,
-					POWER_SUPPLY_PROP_ENERGY_AVG, &value);
+				if (fled->psy_chg)
+					power_supply_set_property(fled->psy_chg,
+						POWER_SUPPLY_PROP_ENERGY_AVG, &value);
 			}
-			s2mu106_fled_operating_mode(fled, SYS_MODE);
 			break;
 		case S2MU106_FLED_MODE_TORCH:
-			/* change SYS MODE when turn on torch */
-			if((s2mu106_fled_get_torch_curr(fled, 1)/10) != fled->preflash_current/10)
+			if (s2mu106_fled_get_torch_curr(fled, 1) != fled->preflash_current)
 				s2mu106_fled_set_torch_curr(fled, 1, fled->preflash_current);
-			s2mu106_fled_operating_mode(fled, SYS_MODE);
+			s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_TORCH);
+			gpio_direction_output(gpio_flash, 0);
 			gpio_direction_output(gpio_torch, 1);
 			break;
 		case S2MU106_FLED_MODE_FLASH:
@@ -444,29 +449,36 @@ int s2mu106_led_mode_ctrl(int state)
 				fled->psy_chg = power_supply_get_by_name("s2mu106-charger");
 
 			fled->is_en_flash = (value.intval = true);
-			power_supply_set_property(fled->psy_chg,
-				POWER_SUPPLY_PROP_ENERGY_AVG, &value);
+			if (fled->psy_chg)
+				power_supply_set_property(fled->psy_chg,
+					POWER_SUPPLY_PROP_ENERGY_AVG, &value);
 
 			s2mu106_fled_operating_mode(fled, AUTO_MODE);
+			s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_FLASH);
 
+			gpio_direction_output(gpio_torch, 0);
 			gpio_direction_output(gpio_flash, 1);
 			break;
 		case S2MU106_FLED_MODE_MOVIE:
-			s2mu106_fled_operating_mode(fled, SYS_MODE);
 			s2mu106_fled_set_torch_curr(fled, 1, fled->movie_current);
+			s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_TORCH);
+			gpio_direction_output(gpio_flash, 0);
 			gpio_direction_output(gpio_torch, 1);
 			break;
 		case S2MU106_FLED_MODE_FACTORY:
-			/* chgange SYS MODE when turn on torch */
-			s2mu106_fled_operating_mode(fled, SYS_MODE);
+			/* Arm torch GPIO + EN_FLED_PRE + SYS_MODE for AOSP QS flashlight */
+			s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_TORCH);
+			gpio_direction_output(gpio_flash, 0);
 			gpio_direction_output(gpio_torch, 1);
 			break;
 		default:
 			break;
 	}
 
-	gpio_free(gpio_torch);
-	gpio_free(gpio_flash);
+	if (!req_torch)
+		gpio_free(gpio_torch);
+	if (!req_flash)
+		gpio_free(gpio_flash);
 
 	return 0;
 }
@@ -772,18 +784,27 @@ static void s2mu106_fled_init(struct s2mu106_fled_data *fled)
 	pr_info("%s: s2mu106_fled init start\n", __func__);
 
 	fled->is_en_flash = false;
+	/* Deterministically disarm all FLED channels and pre-regulator at boot */
+	s2mu106_update_reg(fled->i2c, S2MU106_FLED_CTRL1, 0x00, 0xFF);
+	s2mu106_update_reg(fled->i2c, S2MU106_FLED_CTRL2, 0x00, 0xFF);
+	s2mu106_update_reg(fled->i2c, S2MU106_FLED_CTRL3, 0x00, 0xFF);
+	s2mu106_update_reg(fled->i2c, S2MU106_FLED_CTRL0, 0, S2MU106_EN_FLED_PRE);
+	s2mu106_fled_operating_mode(fled, AUTO_MODE);
+
 	if (gpio_is_valid(fled->pdata->flash_gpio) &&
 			gpio_is_valid(fled->pdata->torch_gpio)) {
+		int req_flash, req_torch;
+
 		pr_info("%s: s2mu106_fled gpio mode\n", __func__);
 		fled->control_mode = CONTROL_GPIO;
-		gpio_request_one(fled->flash_gpio, GPIOF_OUT_INIT_LOW, "LED_GPIO_OUTPUT_LOW");
-		gpio_request_one(fled->torch_gpio, GPIOF_OUT_INIT_LOW, "LED_GPIO_OUTPUT_LOW");
-		gpio_free(fled->flash_gpio);
-		gpio_free(fled->torch_gpio);
-		/* CAM_FLASH_EN -> FLASH gpio mode */
-		s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_FLASH);
-		/* CAM_TORCH_EN -> TORCH gpio mode */
-		s2mu106_fled_set_mode(fled, 1, S2MU106_FLED_MODE_TORCH);
+		req_flash = gpio_request_one(fled->flash_gpio, GPIOF_OUT_INIT_LOW,
+					     "LED_GPIO_OUTPUT_LOW");
+		req_torch = gpio_request_one(fled->torch_gpio, GPIOF_OUT_INIT_LOW,
+					     "LED_GPIO_OUTPUT_LOW");
+		if (!req_flash)
+			gpio_free(fled->flash_gpio);
+		if (!req_torch)
+			gpio_free(fled->torch_gpio);
 
 		s2mu106_led_mode_ctrl(S2MU106_FLED_MODE_OFF);
 	} else {

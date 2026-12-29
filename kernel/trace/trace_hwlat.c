@@ -356,6 +356,9 @@ static int start_kthread(struct trace_array *tr)
 	struct task_struct *kthread;
 	int next_cpu;
 
+	if (hwlat_kthread)
+		return 0;
+
 	/* Just pick the first CPU on first iteration */
 	current_mask = &save_cpumask;
 	get_online_cpus();
@@ -417,7 +420,9 @@ static ssize_t hwlat_read(struct file *filp, char __user *ubuf,
 	if (cnt > sizeof(buf))
 		cnt = sizeof(buf);
 
+	mutex_lock(&hwlat_data.lock);
 	val = *entry;
+	mutex_unlock(&hwlat_data.lock);
 
 	len = snprintf(buf, sizeof(buf), "%llu\n", val);
 

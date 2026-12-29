@@ -4425,6 +4425,8 @@ static void sec_bat_monitor_work(
 			(battery->ps_enable != true)) {
 			if ((unsigned long)(c_ts.tv_sec - old_ts.tv_sec) < 10 * 60) {
 				union power_supply_propval value = {0, };
+				int old_capacity = battery->capacity;
+				int old_temp_dec = battery->temperature / 10;
 
 					psy_do_property(battery->pdata->fuelgauge_name, get,
 						POWER_SUPPLY_PROP_VOLTAGE_NOW, value);
@@ -4439,7 +4441,10 @@ static void sec_bat_monitor_work(
 #if defined(CONFIG_BATTERY_CISD)
 					sec_bat_cisd_check(battery);
 #endif
-					power_supply_changed(battery->psy_bat);
+					if (battery->capacity != old_capacity ||
+					    (battery->temperature / 10) != old_temp_dec) {
+						power_supply_changed(battery->psy_bat);
+					}
 					pr_info("Skip monitor work(%ld, Vnow:%d(mV), SoC:%d(%%), Tbat:%d(0.1'C))\n",
 						c_ts.tv_sec - old_ts.tv_sec, battery->voltage_now, battery->capacity, battery->temperature);
 

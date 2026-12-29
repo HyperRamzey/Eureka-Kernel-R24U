@@ -64,12 +64,12 @@ static int handle_dynamic_plugin(struct device_node *node, unsigned int id, unsi
 	return ret;
 }
 
-static void firmware_load(void *base, const char *firmware, int size)
+static void firmware_load(void __iomem *base, const void *firmware, size_t size)
 {
-	memcpy(base, firmware, size);
+	memcpy_toio(base, firmware, size);
 }
 
-static int firmware_update(struct device *dev, void *fw_base, const char *fw_name)
+static int firmware_update(struct device *dev, void __iomem *fw_base, const char *fw_name)
 {
 	const struct firmware *fw_entry = NULL;
 	int err;
@@ -104,9 +104,12 @@ static int plugins_init(void)
 	const __be32 *prop;
 	unsigned int offset;
 
-	plugins = acpm_srambase + acpm_initdata->plugins;
+	unsigned int num_plugins;
 
-	for (i = 0; i < acpm_initdata->num_plugins; i++) {
+	plugins = acpm_srambase + readl(&acpm_initdata->plugins);
+	num_plugins = readl(&acpm_initdata->num_plugins);
+
+	for (i = 0; i < num_plugins; i++) {
 		struct plugin p;
 		char name[50];
 		const char *fw_name = NULL;
@@ -155,9 +158,12 @@ static int plugins_init(void)
 
 					if (of_property_read_string(child, "fw-name", &fw_name)) {
 						dev_err(exynos_acpm->dev, "fw name of plugin %d is invalid in DT.\n", i);
+						of_node_put(child);
+						of_node_put(node);
 						return -EINVAL;
 					}
 				}
+				of_node_put(node);
 
 				ret = firmware_update(exynos_acpm->dev, fw_base_addr, fw_name);
 				if (ret) {
@@ -184,8 +190,12 @@ static int plugins_init(void)
 
 	prop = of_get_property(exynos_acpm->dev->of_node, "fvmap_offset", &len);
 	if (prop) {
-		offset = be32_to_cpup(prop);
-		fvmap_init(dvfs_base_addr + offset);
+		if (dvfs_base_addr) {
+			offset = be32_to_cpup(prop);
+			fvmap_init(dvfs_base_addr + offset);
+		} else {
+			dev_warn(exynos_acpm->dev, "fvmap_offset set but dvfs_base_addr is NULL\n");
+		}
 	}
 
 	return ret;

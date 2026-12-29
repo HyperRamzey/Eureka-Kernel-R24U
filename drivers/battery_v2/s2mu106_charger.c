@@ -57,6 +57,7 @@ static int s2mu106_get_charging_health(struct s2mu106_charger_data *charger);
 static void s2mu106_set_input_current_limit(struct s2mu106_charger_data *charger, int charging_current);
 static int s2mu106_get_input_current_limit(struct s2mu106_charger_data *charger);
 
+#if EN_TEST_READ
 static void s2mu106_test_read(struct i2c_client *i2c)
 {
 	u8 data;
@@ -78,6 +79,7 @@ static void s2mu106_test_read(struct i2c_client *i2c)
 	s2mu106_read_reg(i2c, 0xF1, &data);
 	pr_err("%s: %s0xF1:0x%02x\n", __func__, str, data);
 }
+#endif
 
 static int wcin_is_valid(u8 reg)
 {

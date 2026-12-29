@@ -37,7 +37,7 @@
 #define EN_CHG1_IRQ_CHGIN 0
 
 /* Test debug log enable */
-#define EN_TEST_READ 1
+#define EN_TEST_READ 0
 
 
 #define HEALTH_DEBOUNCE_CNT 1

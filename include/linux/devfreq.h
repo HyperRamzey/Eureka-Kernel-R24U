@@ -339,6 +339,7 @@ struct devfreq_simple_interactive_data {
 	struct timer_list freq_timer;
 	struct timer_list freq_slack_timer;
 	struct task_struct *change_freq_task;
+	atomic_t freq_change_pending;
 	int pm_qos_class;
 	int pm_qos_class_max;
 	struct devfreq_notifier_block nb;

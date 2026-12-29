@@ -917,7 +917,7 @@ ifdef CONFIG_LTO_CLANG
 ifdef CONFIG_THINLTO
 lto-clang-flags	:= -flto=thin
 ifeq ($(ld-name),lld)
-LDFLAGS		+= --thinlto-cache-dir=.thinlto-cache
+LDFLAGS		+= --thinlto-cache-dir=$(if $(THINLTO_CACHE_DIR),$(THINLTO_CACHE_DIR)/kernel,.thinlto-cache)
 endif
 else
 lto-clang-flags	:= -flto

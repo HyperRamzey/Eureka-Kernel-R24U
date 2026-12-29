@@ -299,12 +299,41 @@ static int count_open_files(struct fdtable *fdt)
 	return i;
 }
 
+static unsigned int sane_fdtable_size(struct fdtable *fdt,
+				      unsigned int close_from,
+				      unsigned int close_to)
+{
+	unsigned int count = count_open_files(fdt);
+	unsigned int cur_max = fdt->max_fds - 1;
+
+	/*
+	 * Per upstream 60997c3d45d9 (CLOSE_RANGE_UNSHARE): when the caller is
+	 * closing everything from close_from through the end of the table, do
+	 * not allocate or copy slots above ALIGN(close_from, BITS_PER_LONG).
+	 * Evaluated under oldf->file_lock to avoid TOCTOU with concurrent
+	 * fdtable expansion, and guarded by close_from <= cur_max so ALIGN()
+	 * cannot overflow 32-bit unsigned int.
+	 */
+	if (close_from <= close_to && close_to >= cur_max &&
+	    close_from <= cur_max) {
+		unsigned int max_fds = ALIGN(close_from, BITS_PER_LONG);
+
+		if (max_fds < NR_OPEN_DEFAULT)
+			max_fds = NR_OPEN_DEFAULT;
+		return min(count, max_fds);
+	}
+	return count;
+}
+
 /*
  * Allocate a new files structure and copy contents from the
  * passed in files structure.
  * errorp will be valid only when the returned files_struct is NULL.
  */
-struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
+static struct files_struct *__dup_fd(struct files_struct *oldf,
+				     unsigned int close_from,
+				     unsigned int close_to,
+				     int *errorp)
 {
 	struct files_struct *newf;
 	struct file **old_fds, **new_fds;
@@ -331,7 +360,7 @@ struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
 
 	spin_lock(&oldf->file_lock);
 	old_fdt = files_fdtable(oldf);
-	open_files = count_open_files(old_fdt);
+	open_files = sane_fdtable_size(old_fdt, close_from, close_to);
 
 	/*
 	 * Check whether we need to allocate a larger fd array and fd set.
@@ -365,7 +394,7 @@ struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
 		 */
 		spin_lock(&oldf->file_lock);
 		old_fdt = files_fdtable(oldf);
-		open_files = count_open_files(old_fdt);
+		open_files = sane_fdtable_size(old_fdt, close_from, close_to);
 	}
 
 	copy_fd_bitmaps(new_fdt, old_fdt, open_files);
@@ -401,6 +430,11 @@ out_release:
 	kmem_cache_free(files_cachep, newf);
 out:
 	return NULL;
+}
+
+struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
+{
+	return __dup_fd(oldf, UINT_MAX, 0, errorp);
 }
 
 static struct fdtable *close_files(struct files_struct * files)
@@ -721,10 +755,15 @@ int __close_range(unsigned int fd, unsigned int max_fd, unsigned int flags)
 		int ret = 0;
 
 		/*
-		 * This kernel's dup_fd() always copies the whole table (no
-		 * max_fds argument), as unshare(CLONE_FILES) does here.
+		 * Per upstream 60997c3d45d9: when closing through the end of
+		 * the table (without CLOSE_RANGE_CLOEXEC), cap the duplicated
+		 * fdtable so we do not allocate or copy FDs we are about to
+		 * discard.
 		 */
-		fds = dup_fd(cur_fds, &ret);
+		if (flags & CLOSE_RANGE_CLOEXEC)
+			fds = __dup_fd(cur_fds, UINT_MAX, 0, &ret);
+		else
+			fds = __dup_fd(cur_fds, fd, max_fd, &ret);
 		if (!fds)
 			return ret;
 		/* work on the new private table; fds is the old shared one */

@@ -39,6 +39,7 @@ static void chacha20_doneon(u32 *state, u8 *dst, const u8 *src,
 			memcpy(buf, src, l);
 			chacha_block_xor_neon(state, buf, buf, CHACHA20_NROUNDS);
 			memcpy(dst, buf, l);
+			memzero_explicit(buf, sizeof(buf));
 			state[12] += 1;
 			break;
 		}
@@ -79,7 +80,7 @@ static int chacha20_neon_crypt(struct blkcipher_desc *desc,
 
 		err = blkcipher_walk_done(desc, &walk, walk.nbytes - len);
 		if (err)
-			return err;
+			goto out;
 	}
 
 	if (walk.nbytes) {
@@ -90,6 +91,8 @@ static int chacha20_neon_crypt(struct blkcipher_desc *desc,
 		err = blkcipher_walk_done(desc, &walk, 0);
 	}
 
+out:
+	memzero_explicit(state, sizeof(state));
 	return err;
 }
 

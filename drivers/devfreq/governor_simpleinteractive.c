@@ -208,7 +208,7 @@ static int devfreq_simple_interactive_func(struct devfreq *df,
 	}
 
 	if (pm_qos_max > df->previous_freq && *freq < df->previous_freq &&
-			data->freq_timer.expires > jiffies) {
+			time_after(data->freq_timer.expires, jiffies)) {
 		*freq = df->previous_freq;
 		if (!timer_pending(&data->freq_timer))
 			/* timer is bound to cpu0 */
@@ -249,13 +249,19 @@ out:
 static int devfreq_change_freq_task(void *data)
 {
 	struct devfreq *df = data;
+	struct devfreq_simple_interactive_data *gov_data = df->data;
 
 	while (!kthread_should_stop()) {
 		set_current_state(TASK_INTERRUPTIBLE);
-
-		schedule();
-
-		set_current_state(TASK_RUNNING);
+		if (kthread_should_stop()) {
+			__set_current_state(TASK_RUNNING);
+			break;
+		}
+		if (!atomic_xchg(&gov_data->freq_change_pending, 0)) {
+			schedule();
+			continue;
+		}
+		__set_current_state(TASK_RUNNING);
 
 		mutex_lock(&df->lock);
 		update_devfreq(df);
@@ -270,6 +276,7 @@ static void simple_interactive_timer(unsigned long data)
 {
 	struct devfreq_simple_interactive_data *gov_data = (void *)data;
 
+	atomic_set(&gov_data->freq_change_pending, 1);
 	wake_up_process(gov_data->change_freq_task);
 }
 
@@ -306,6 +313,7 @@ static int devfreq_simple_interactive_register_notifier(struct devfreq *df)
 	}
 
 	/* timer of governor for delay time initialize */
+	atomic_set(&data->freq_change_pending, 0);
 	data->freq_timer.data = (unsigned long)data;
 	data->freq_timer.function = simple_interactive_timer;
 #ifdef CONFIG_EXYNOS_WD_DVFS
@@ -321,16 +329,17 @@ static int devfreq_simple_interactive_register_notifier(struct devfreq *df)
 	if (IS_ERR(data->change_freq_task)) {
 		pr_err("%s: failed kthread_create for simpleinteractive governor\n", __func__);
 		ret = PTR_ERR(data->change_freq_task);
+		data->change_freq_task = NULL;
 
-		destroy_timer_on_stack(&data->freq_timer);
+		del_timer_sync(&data->freq_timer);
 #ifdef CONFIG_EXYNOS_WD_DVFS
-		destroy_timer_on_stack(&data->freq_slack_timer);
+		del_timer_sync(&data->freq_slack_timer);
 #endif
 		pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
 		if (data->pm_qos_class_max)
 			pm_qos_remove_notifier(data->pm_qos_class_max, &data->nb_max.nb);
 
-		goto err2;
+		return ret;
 	}
 
 #ifdef CONFIG_EXYNOS_WD_DVFS
@@ -358,11 +367,7 @@ static int devfreq_simple_interactive_register_notifier(struct devfreq *df)
 	return 0;
 
 err2:
-	kfree((void *)&data->nb_max.nb);
-
 err1:
-	kfree((void *)&data->nb.nb);
-
 	return ret;
 }
 
@@ -383,10 +388,13 @@ static int devfreq_simple_interactive_unregister_notifier(struct devfreq *df)
 	ret = pm_qos_remove_notifier(data->pm_qos_class, &data->nb.nb);
 
 #ifdef CONFIG_EXYNOS_WD_DVFS
-	destroy_timer_on_stack(&data->freq_slack_timer);
+	del_timer_sync(&data->freq_slack_timer);
 #endif
-	destroy_timer_on_stack(&data->freq_timer);
-	kthread_stop(data->change_freq_task);
+	del_timer_sync(&data->freq_timer);
+	if (data->change_freq_task) {
+		kthread_stop(data->change_freq_task);
+		data->change_freq_task = NULL;
+	}
 
 err:
 	return ret;

@@ -54,9 +54,6 @@ struct exynos_cpufreq_domain {
 	unsigned int			resume_freq;
 	unsigned int			old;
 
-	/* temporary value */
-	unsigned int			boot_qos;
-
 	/* PM QoS class */
 	unsigned int			pm_qos_min_class;
 	unsigned int			pm_qos_max_class;

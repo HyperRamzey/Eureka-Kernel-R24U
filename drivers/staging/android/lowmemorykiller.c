@@ -78,7 +78,7 @@ static int lmkd_cricount;
 /* lmk-bp: minimum spacing between consecutive kills.  Matches Android's
  * ro.lmk.kill_timeout_ms default (100 ms); the pacing only takes effect
  * together with the TASK_PFA_LMK_WAITING fix in lowmem_scan(). */
-static int lowmem_kill_interval_ms = 100;
+static unsigned int lowmem_kill_interval_ms = 100;
 
 static DECLARE_WAIT_QUEUE_HEAD(event_wait);
 static DEFINE_SPINLOCK(lmk_event_lock);
@@ -118,6 +118,9 @@ void handle_lmk_event(struct task_struct *selected, short min_score_adj)
 	short oom_score_adj;
 	unsigned long long start_time;
 
+	if (!event_buffer.buf)
+		return;
+
 	/*
 	 * Snapshot everything we need from `selected` up front, under
 	 * rcu_read_lock(), before anything below can sleep.
@@ -147,8 +150,11 @@ void handle_lmk_event(struct task_struct *selected, short min_score_adj)
 	group_leader_pid = selected->group_leader ?
 			selected->group_leader->pid : -1;
 	if (!selected->exit_state) {
-		kuid = __task_cred(selected)->uid;
-		oom_score_adj = selected->signal->oom_score_adj;
+		const struct cred *cred = __task_cred(selected);
+
+		kuid = cred ? cred->uid : INVALID_UID;
+		oom_score_adj = selected->signal ?
+				selected->signal->oom_score_adj : min_score_adj;
 	} else {
 		kuid = INVALID_UID;
 		oom_score_adj = min_score_adj;
@@ -175,6 +181,11 @@ void handle_lmk_event(struct task_struct *selected, short min_score_adj)
 	taskname[res] = '\0';
 
 	spin_lock(&lmk_event_lock);
+
+	if (!event_buffer.buf) {
+		spin_unlock(&lmk_event_lock);
+		return;
+	}
 
 	head = event_buffer.head;
 	tail = READ_ONCE(event_buffer.tail);
@@ -215,6 +226,11 @@ static int lmk_event_show(struct seq_file *s, void *unused)
 	struct lmk_event *event;
 
 	spin_lock(&lmk_event_lock);
+
+	if (!event_buffer.buf) {
+		spin_unlock(&lmk_event_lock);
+		return -ENOMEM;
+	}
 
 	head = event_buffer.head;
 	tail = event_buffer.tail;
@@ -688,6 +704,6 @@ module_param_array_named(minfree, lowmem_minfree, uint, &lowmem_minfree_size,
 			 S_IRUGO | S_IWUSR);
 module_param_named(debug_level, lowmem_debug_level, uint, S_IRUGO | S_IWUSR);
 module_param_named(lmkcount, lowmem_lmkcount, uint, S_IRUGO);
-module_param_named(kill_interval_ms, lowmem_kill_interval_ms, int, 0644);
+module_param_named(kill_interval_ms, lowmem_kill_interval_ms, uint, 0644);
 module_param_named(lmkd_count, lmkd_count, int, 0644);
 module_param_named(lmkd_cricount, lmkd_cricount, int, 0644);

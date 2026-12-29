@@ -1856,6 +1856,9 @@ static int kbase_do_syncset(struct kbase_context *kctx,
 		goto out_unlock;
 	}
 
+	if (size == 0)
+		goto out_unlock;
+
 	/* Sync first page */
 	if (as_phys_addr_t(cpu_pa[page_off])) {
 		size_t sz = MIN(((size_t) PAGE_SIZE - offset), size);

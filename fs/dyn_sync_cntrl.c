@@ -52,20 +52,24 @@ static ssize_t dyn_fsync_active_store(struct kobject *kobj,
 {
 	unsigned int data;
 
-	if(sscanf(buf, "%u\n", &data) == 1)
+	if (sscanf(buf, "%u\n", &data) == 1)
 	{
-		if (data == 1) 
+		if (data == 1)
 		{
+			mutex_lock(&fsync_mutex);
 			pr_info("%s: dynamic fsync enabled\n", __FUNCTION__);
 			dyn_fsync_active = true;
+			mutex_unlock(&fsync_mutex);
 		}
-		else if (data == 0) 
+		else if (data == 0)
 		{
+			mutex_lock(&fsync_mutex);
 			pr_info("%s: dynamic fsync disabled\n", __FUNCTION__);
 			dyn_fsync_active = false;
 
 			// force a flush
 			dyn_fsync_force_flush();
+			mutex_unlock(&fsync_mutex);
 		}
 		else
 			pr_info("%s: bad value: %u\n", __FUNCTION__, data);
@@ -210,19 +214,27 @@ static int dyn_fsync_init(void)
 
 	dyn_fsync_kobj = kobject_create_and_add("dyn_fsync", kernel_kobj);
 
-	if (!dyn_fsync_kobj) 
+	if (!dyn_fsync_kobj)
 	{
 		pr_err("%s dyn_fsync_kobj create failed!\n", __FUNCTION__);
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+			&dyn_fsync_panic_block);
+		unregister_reboot_notifier(&dyn_fsync_notifier);
 		return -ENOMEM;
-    }
+	}
 
 	sysfs_result = sysfs_create_group(dyn_fsync_kobj,
 			&dyn_fsync_active_attr_group);
 
-    if (sysfs_result) 
-    {
+	if (sysfs_result)
+	{
 		pr_err("%s dyn_fsync sysfs create failed!\n", __FUNCTION__);
 		kobject_put(dyn_fsync_kobj);
+		dyn_fsync_kobj = NULL;
+		atomic_notifier_chain_unregister(&panic_notifier_list,
+			&dyn_fsync_panic_block);
+		unregister_reboot_notifier(&dyn_fsync_notifier);
+		return sysfs_result;
 	}
 
 	notifier.notifier_call = state_notifier_callback;
@@ -235,15 +247,19 @@ static int dyn_fsync_init(void)
 		atomic_notifier_chain_unregister(&panic_notifier_list,
 			&dyn_fsync_panic_block);
 
-		if (dyn_fsync_kobj != NULL)
+		if (dyn_fsync_kobj != NULL) {
+			sysfs_remove_group(dyn_fsync_kobj,
+				&dyn_fsync_active_attr_group);
 			kobject_put(dyn_fsync_kobj);
+			dyn_fsync_kobj = NULL;
+		}
 
 		return -EFAULT;
 	}
 
 	pr_info("%s dynamic fsync initialisation complete\n", __FUNCTION__);
 
-	return sysfs_result;
+	return 0;
 }
 
 

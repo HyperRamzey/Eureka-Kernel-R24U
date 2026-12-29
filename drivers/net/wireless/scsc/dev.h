@@ -129,7 +129,7 @@ static const u16 slsi_rates_table[3][2][10] = {
  * So keep the platform active for some time after receiving any data packet.
  * This timeout value can be fine-tuned based on the test results.
  */
-#define SLSI_RX_WAKELOCK_TIME (1000)
+#define SLSI_RX_WAKELOCK_TIME (200)
 #define MAX_BA_BUFFER_SIZE 64
 #define NUM_BA_SESSIONS_PER_PEER 8
 #define SLSI_NCHO_MAX_CHANNEL_LIST 20
